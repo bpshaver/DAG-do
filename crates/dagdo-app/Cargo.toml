@@ -1,0 +1,45 @@
+[package]
+name = "dagdo-app"
+version = "0.1.0"
+description = "DAG-do UI: the graph canvas."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+dagdo-model = { path = "../dagdo-model" }
+dagdo-ops = { path = "../dagdo-ops" }
+dagdo-layout = { path = "../dagdo-layout" }
+dagdo-import = { path = "../dagdo-import" }
+dagdo-store = { path = "../dagdo-store" }
+dagdo-config = { path = "../dagdo-config" }
+dagdo-creds = { path = "../dagdo-creds" }
+dagdo-sync = { path = "../dagdo-sync" }
+# Optional so a build can leave an integration out entirely.
+dagdo-ado = { path = "../dagdo-ado", optional = true }
+# Default features carry `macro`, `signals`, `hooks` and `launch`; the renderer
+# is additive on top. Disabling defaults removes `rsx!` and `dioxus::launch`.
+dioxus = "0.7"
+# For `StreamExt` on the coroutine receiver; not in the Dioxus prelude.
+futures-util = "0.3"
+futures-channel = "0.3"
+serde = { workspace = true }
+serde_json.workspace = true
+
+# Reading the OS clipboard for ⌘V on the canvas. Dioxus's own paste event
+# carries no text — `ClipboardData` is an empty struct — so the pasteboard has
+# to be asked directly. Native only; the web build gets this from the browser.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+arboard = { version = "3", default-features = false }
+
+# Dioxus picks its renderer from an enabled feature, and `dx` derives the Rust
+# target from that choice — so exactly one of these should be on at a time.
+# Only `desktop` is exercised so far; `web` and `mobile` are declared to keep the
+# path open, not because they have been tried.
+[features]
+default = ["desktop", "azure"]
+# One feature per integration, so you install only what you use.
+azure = ["dep:dagdo-ado"]
+desktop = ["dioxus/desktop"]
+web = ["dioxus/web"]
+mobile = ["dioxus/mobile"]

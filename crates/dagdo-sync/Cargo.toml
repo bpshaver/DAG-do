@@ -1,0 +1,17 @@
+[package]
+name = "dagdo-sync"
+version = "0.1.0"
+description = "Provider-agnostic import and reconciliation: the shared half of every integration."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+dagdo-model = { path = "../dagdo-model" }
+dagdo-config = { path = "../dagdo-config" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

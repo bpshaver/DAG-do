@@ -1,0 +1,16 @@
+[package]
+name = "dagdo-config"
+version = "0.1.0"
+description = "The integrations config file: which trackers to import from, and where their work lands."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+dagdo-model = { path = "../dagdo-model" }
+serde.workspace = true
+toml = "0.9"
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,14 @@
+[package]
+name = "dagdo-layout"
+version = "0.1.0"
+description = "Turns a TaskGraph into positioned boxes and edge polylines."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# Presentation, but still pure: no I/O, no framework. `dagre` has zero runtime
+# dependencies, so this crate stays WASM-safe alongside dagdo-model and both the
+# web and desktop renderers can share it.
+[dependencies]
+dagdo-model = { path = "../dagdo-model" }
+dagre = "0.1.1"

@@ -1,0 +1,31 @@
+[package]
+name = "dagdo-model"
+version = "0.1.0"
+description = "Pure domain model for DAG-do: tasks, typed edges, invariants, and queries."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# Keep this list boring. No I/O, no async, no persistence — see the WASM-safety
+# note in the workspace manifest. `cargo tree -p dagdo-model` is a guard, not a
+# formality.
+[dependencies]
+petgraph.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+# `uuid`'s v4 generator needs a random source, and on wasm32-unknown-unknown
+# there is no OS one — uuid gates its browser RNG behind the `js` feature.
+# Without this stanza `cargo build --target wasm32-unknown-unknown` fails on
+# `RngImp` not existing, which would only have surfaced at the web build.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+uuid = { version = "1", features = ["v4", "serde", "js"] }
+
+[dev-dependencies]
+proptest.workspace = true
+# Spike-only, for examples/layout_spike.rs. Not a real dependency of the model:
+# layout is presentation. Where it finally lives is decided by the spike.
+dagre = "0.1.1"
+# Deterministic ids in the spike fixture; see its comment on layout stability.
+uuid.workspace = true

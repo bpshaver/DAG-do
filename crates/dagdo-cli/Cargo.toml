@@ -1,0 +1,21 @@
+[package]
+name = "dagdo-cli"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "dagdo"
+path = "src/main.rs"
+
+[dependencies]
+dagdo-model = { path = "../dagdo-model" }
+dagdo-ops = { path = "../dagdo-ops" }
+dagdo-store = { path = "../dagdo-store" }
+# The standard choice, and its strict rejection of unknown flags is a
+# requirement rather than a nicety: a dropped flag would hand an agent
+# plausible-looking output it believes was filtered.
+clap = { version = "4", features = ["derive"] }
+serde = { workspace = true }
+serde_json = { workspace = true }

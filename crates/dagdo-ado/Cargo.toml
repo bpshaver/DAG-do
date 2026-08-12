@@ -1,0 +1,22 @@
+[package]
+name = "dagdo-ado"
+version = "0.1.0"
+description = "Azure DevOps integration: imports work items, pushes status back."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+dagdo-model = { path = "../dagdo-model" }
+dagdo-config = { path = "../dagdo-config" }
+dagdo-creds = { path = "../dagdo-creds" }
+dagdo-store = { path = "../dagdo-store" }
+dagdo-sync = { path = "../dagdo-sync" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+# Blocking, no async runtime. The REST surface used here is three endpoints, so
+# a full generated SDK would be a large dependency for very little — and the
+# transport sits behind `Integration`, so swapping it later touches nothing else.
+ureq = { version = "3", features = ["json"] }

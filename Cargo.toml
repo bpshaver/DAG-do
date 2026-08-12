@@ -1,0 +1,20 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.94"
+license = "MIT"
+
+# Shared versions. Note that persistence and HTTP deps are deliberately absent:
+# dagdo-model must stay WASM-safe, so rusqlite/reqwest/tokio are declared by the
+# crates that need them and never hoisted to where dagdo-model could reach them.
+[workspace.dependencies]
+petgraph = "0.8"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+
+proptest = "1"
+serde_json = "1"

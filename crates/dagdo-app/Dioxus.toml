@@ -1,0 +1,17 @@
+[application]
+name = "DAG-do"
+
+[web.app]
+title = "DAG-do"
+
+[bundle]
+identifier = "dev.dagdo.app"
+publisher = "DAG-do"
+copyright = ""
+category = "public.app-category.productivity"
+short_description = "A dependency-graph task manager"
+long_description = """
+Dump tasks in, then link them into a dependency graph: subtasks nest inside \
+their parent, and blocking relationships are drawn as arrows. Shows what is \
+actionable now and what has been left dangling.
+"""

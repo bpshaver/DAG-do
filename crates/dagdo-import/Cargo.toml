@@ -1,0 +1,15 @@
+[package]
+name = "dagdo-import"
+version = "0.1.0"
+description = "Parses bulk task text — Markdown task lists and JSONL — into a TaskGraph."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# Pure parsing: no I/O, so the paste box and the stdin path share it, and it
+# still compiles for wasm32.
+[dependencies]
+dagdo-model = { path = "../dagdo-model" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
