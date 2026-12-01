@@ -1738,6 +1738,130 @@ fn advance_after_completing(
     reveal(root_el, laid_out, graph, view, note, next);
 }
 
+/// The work that can be started now on the way to finishing `id`.
+///
+/// Focus Mode only takes a task you can start, so this is what it offers when
+/// asked for one you cannot. An actionable task answers with itself. Anything
+/// else answers with the actionable tasks among its subtasks and blockers,
+/// followed all the way down. A blocker on an ancestor counts: it holds up
+/// `id` as well.
+///
+/// Finished tasks are not followed. Nothing behind one is in the way.
+fn ways_in(graph: &TaskGraph, id: TaskId) -> Vec<TaskId> {
+    let is_open = |id: &TaskId| graph.task(*id).is_some_and(|t| t.is_open());
+    if !is_open(&id) {
+        return Vec::new();
+    }
+
+    let mut seen = HashSet::new();
+    let mut stack = vec![id];
+    stack.extend(graph.ancestors(id).iter().flat_map(|a| graph.blockers(*a)));
+    while let Some(at) = stack.pop() {
+        if is_open(&at) && seen.insert(at) {
+            stack.extend(graph.children(at));
+            stack.extend(graph.blockers(at));
+        }
+    }
+
+    let mut startable: Vec<TaskId> = graph
+        .actionable()
+        .into_iter()
+        .filter(|id| seen.contains(id))
+        .collect();
+    // Creation order, the same order the diagram is drawn in.
+    startable.sort_by_key(|id| graph.task(*id).map(|t| (t.created_at, t.id)));
+    startable
+}
+
+/// The picker Focus Mode shows when there is more than one task to choose from.
+#[derive(Clone, PartialEq)]
+struct FocusChoice {
+    options: Vec<TaskId>,
+    chosen: usize,
+}
+
+/// The signals Focus Mode reads and writes, bundled because every way in and
+/// out of the mode needs all of them.
+#[derive(Clone, Copy)]
+struct FocusMode {
+    /// The one task being worked on. `None` is Plan Mode.
+    doing: Signal<Option<TaskId>>,
+    choosing: Signal<Option<FocusChoice>>,
+    selected: Signal<HashSet<TaskId>>,
+    note: Signal<Note>,
+}
+
+impl FocusMode {
+    /// Focus on `id`. It is selected as well, so the keys that act on the
+    /// selection act on it, and leaving the mode lands on it.
+    fn enter(mut self, id: TaskId) {
+        self.choosing.set(None);
+        self.selected.set(HashSet::from([id]));
+        self.doing.set(Some(id));
+    }
+
+    /// Focus on the only option, or ask which of several. `false` when there
+    /// is nothing to offer, so the caller can say why.
+    fn offer(mut self, options: Vec<TaskId>) -> bool {
+        match options.as_slice() {
+            [] => return false,
+            [only] => self.enter(*only),
+            _ => self.choosing.set(Some(FocusChoice { options, chosen: 0 })),
+        }
+        true
+    }
+
+    /// `m` in Plan Mode: focus on the selection, or on whatever startable work
+    /// leads to it. With nothing selected, offer everything startable in the
+    /// frame.
+    fn start(mut self, graph: &TaskGraph, frame: Option<TaskId>) {
+        let selection: Vec<TaskId> = self.selected.read().iter().copied().collect();
+        let (options, nothing) = match selection.as_slice() {
+            [] => {
+                let mut all = graph.actionable();
+                if let Some(frame) = frame {
+                    let inside = descendants_of(graph, frame);
+                    all.retain(|id| inside.contains(id));
+                }
+                all.sort_by_key(|id| graph.task(*id).map(|t| (t.created_at, t.id)));
+                (all, "nothing here can be started")
+            }
+            [one] if graph.task(*one).is_some_and(|t| !t.is_open()) => {
+                (Vec::new(), "that task is finished — pick an open one to focus on")
+            }
+            [one] => (ways_in(graph, *one), "nothing on the way to that task can be started"),
+            _ => (Vec::new(), "select one task to focus on"),
+        };
+        if !self.offer(options) {
+            self.note.set(Note::problem(nothing));
+        }
+    }
+
+    /// Finish the focused task and move to the next one: what it unlocked, or
+    /// failing that, what is left to start under the same parent. Back to Plan
+    /// Mode when there is neither.
+    fn complete(
+        mut self,
+        graph: Signal<TaskGraph>,
+        offsets: Signal<Offsets>,
+        history: Signal<Vec<Snapshot>>,
+    ) {
+        let Some(id) = *self.doing.read() else { return };
+        self.doing.set(None);
+        set_status(graph, offsets, history, &[id], Status::Done);
+
+        let g = graph.read();
+        let next = match next_unlocked(&g, &[id]) {
+            Some(unlocked) => vec![unlocked],
+            None => g.parent(id).map(|p| ways_in(&g, p)).unwrap_or_default(),
+        };
+        drop(g);
+        if !self.offer(next) {
+            self.note.set(Note::ok("done — nothing else to start here, so back to Plan Mode"));
+        }
+    }
+}
+
 /// Apply a confirmed completion: drop the dependencies that turned out not to
 /// be real, then close everything.
 ///
@@ -2137,6 +2261,23 @@ pub fn Canvas() -> Element {
     // Bulk paste. `None` when the sheet is closed.
     let mut paste = use_signal(|| Option::<String>::None);
     let mut import_note = use_signal(|| Note::ok(startup.note.clone()));
+    // Focus Mode: the one task being worked on, and the picker that asks which.
+    // Not saved. A new session starts in Plan Mode.
+    let mut doing = use_signal(|| Option::<TaskId>::None);
+    let mut choosing = use_signal(|| Option::<FocusChoice>::None);
+    let focus_mode = FocusMode { doing, choosing, selected, note: import_note };
+    // You cannot focus on a task you cannot start. An undo, a sync or a `dagdo`
+    // command can take that away from under the mode, so check on every change.
+    use_effect(move || {
+        if let Some(id) = doing()
+            && !graph.read().actionable().contains(&id)
+        {
+            doing.set(None);
+            import_note.set(Note::problem(
+                "that task can no longer be started — back to Plan Mode",
+            ));
+        }
+    });
     // Text forwarded by `cat tasks.md | dagdo-app` while this window is up.
     // The socket lives on a blocking thread, so it hands work over a channel
     // rather than touching signals from off the UI thread.
@@ -2639,6 +2780,29 @@ pub fn Canvas() -> Element {
                     return;
                 }
 
+                if let Some(mut choice) = choosing() {
+                    e.prevent_default();
+                    let last = choice.options.len() - 1;
+                    let back = matches!(e.key(), Key::ArrowUp)
+                        || (matches!(e.key(), Key::Tab) && e.modifiers().shift());
+                    match e.key() {
+                        Key::Enter => focus_mode.enter(choice.options[choice.chosen]),
+                        Key::Escape => choosing.set(None),
+                        Key::ArrowUp | Key::ArrowDown | Key::Tab => {
+                            // Wraps, like ⇥ on the canvas.
+                            choice.chosen = match (back, choice.chosen) {
+                                (true, 0) => last,
+                                (true, n) => n - 1,
+                                (false, n) if n == last => 0,
+                                (false, n) => n + 1,
+                            };
+                            choosing.set(Some(choice));
+                        }
+                        _ => {}
+                    }
+                    return;
+                }
+
                 if let Some(mut prompt) = delete_prompt() {
                     e.prevent_default();
                     let advances = matches!(&e.key(), Key::Enter)
@@ -2683,6 +2847,30 @@ pub fn Canvas() -> Element {
                     e.prevent_default();
                     undo(history, graph, offsets, selected);
                     return;
+                }
+                // Focus Mode has four keys of its own. `o` and `!` carry on to
+                // the arms below, where they mean what they always mean; every
+                // other key stops here, because planning is what the mode is
+                // for getting away from. Stood down while the feedback sheet is
+                // open, so esc closes the sheet and not the mode.
+                if doing().is_some() && feedback().is_none() {
+                    match e.key() {
+                        ref k if is_complete(k) => {
+                            e.prevent_default();
+                            focus_mode.complete(graph, offsets, history);
+                            return;
+                        }
+                        Key::Escape => {
+                            doing.set(None);
+                            return;
+                        }
+                        Key::Character(c) if c == "m" => {
+                            doing.set(None);
+                            return;
+                        }
+                        Key::Character(c) if c == "o" || c == "!" => {}
+                        _ => return,
+                    }
                 }
                 // ⌘V on the canvas means "these lines are tasks". Inside a text
                 // field the keystroke never gets here — the field stops
@@ -2964,6 +3152,10 @@ pub fn Canvas() -> Element {
                             query.set(Some(String::new()));
                         }
                         focus_element(search_el);
+                    }
+                    Key::Character(c) if c == "m" => {
+                        e.prevent_default();
+                        focus_mode.start(&graph.read(), focus().last().copied());
                     }
                     Key::Character(c) if c == "a" => {
                         e.prevent_default();
@@ -3852,6 +4044,7 @@ pub fn Canvas() -> Element {
                     focus_element(search_el);
                 }
             },
+            onmode: move |_| focus_mode.start(&graph.read(), focus().last().copied()),
         }
 
         if let Some(request) = pending() {
@@ -4101,6 +4294,49 @@ pub fn Canvas() -> Element {
                     });
                     feedback.set(None);
                 },
+            }
+        }
+
+        if let Some(task) = doing().and_then(|id| details_of(&graph.read(), id, None)) {
+            FocusView {
+                task,
+                ondone: move |_| focus_mode.complete(graph, offsets, history),
+                onopen: move |url: String| {
+                    import_note.set(match open_in_browser(&url) {
+                        Ok(()) => Note::ok("opened in your browser"),
+                        Err(why) => Note::problem(why),
+                    });
+                },
+                onleave: move |_| doing.set(None),
+                onhandback: move |_| focus_element(root_el),
+            }
+        }
+
+        if let Some(choice) = choosing() {
+            {
+                let g = graph.read();
+                let rows: Vec<(String, String)> = choice
+                    .options
+                    .iter()
+                    .map(|id| (title_of(&g, *id), where_it_lives(&g, *id)))
+                    .collect();
+                drop(g);
+                rsx! {
+                    FocusPicker {
+                        rows,
+                        chosen: choice.chosen,
+                        onpick: move |n: usize| {
+                            if let Some(id) = choosing().and_then(|c| c.options.get(n).copied()) {
+                                focus_mode.enter(id);
+                            }
+                            focus_element(root_el);
+                        },
+                        oncancel: move |_| {
+                            choosing.set(None);
+                            focus_element(root_el);
+                        },
+                    }
+                }
             }
         }
 
@@ -4797,6 +5033,9 @@ struct Details {
     /// (title, still open) for each thing this waits on.
     blockers: Vec<(String, bool)>,
     blocking: Vec<String>,
+    notes: String,
+    /// The parent's title, and how many of its subtasks are done, out of how many.
+    siblings: Option<(String, usize, usize)>,
 }
 
 fn details_of(graph: &TaskGraph, id: TaskId, sync_error: Option<String>) -> Option<Details> {
@@ -4832,6 +5071,15 @@ fn details_of(graph: &TaskGraph, id: TaskId, sync_error: Option<String>) -> Opti
             .map(|b| (name(b), graph.task(b).is_some_and(|t| t.is_open())))
             .collect(),
         blocking: graph.blocking(id).into_iter().map(name).collect(),
+        notes: task.notes.clone(),
+        siblings: graph.parent(id).map(|parent| {
+            let all = graph.children(parent);
+            let done = all
+                .iter()
+                .filter(|c| graph.task(**c).is_some_and(|t| !t.is_open()))
+                .count();
+            (name(parent), done, all.len())
+        }),
     })
 }
 
@@ -5990,6 +6238,7 @@ fn Hud(
     onactionable: EventHandler<()>,
     oncompleted: EventHandler<()>,
     onsearch: EventHandler<()>,
+    onmode: EventHandler<()>,
 ) -> Element {
     let grouping = mode == CaptureMode::Group;
     rsx! {
@@ -6179,6 +6428,11 @@ fn Hud(
                         },
                     }
                     span { class: "zoomer-value", "{(zoom * 100.0) as i64}%" }
+                }
+                button {
+                    class: "chip toggle",
+                    onclick: move |_| onmode.call(()),
+                    "plan mode (m)"
                 }
                 button {
                     class: "chip toggle",
@@ -6579,6 +6833,91 @@ fn DetailsPane(
     }
 }
 
+/// Focus Mode: one task, filling the window, with only as much around it as
+/// says why it matters. Everything else is Plan Mode's job.
+#[component]
+fn FocusView(
+    task: Details,
+    ondone: EventHandler<()>,
+    onopen: EventHandler<String>,
+    onleave: EventHandler<()>,
+    onhandback: EventHandler<()>,
+) -> Element {
+    let link = task.open_link.clone();
+    let path = task.path.join(" › ");
+    rsx! {
+        // The view sits outside the focusable root, so any click in it would
+        // otherwise cost the keyboard.
+        div { class: "focus-view", onclick: move |_| onhandback.call(()),
+            div { class: "focus-card",
+                div { class: "focus-motto", "Do One Thing at a Time" }
+                if !task.path.is_empty() {
+                    div { class: "focus-path", "{path}" }
+                }
+                div { class: "focus-title", "{task.title}" }
+                if !task.notes.is_empty() {
+                    div { class: "focus-notes", "{task.notes}" }
+                }
+                if let Some(url) = link {
+                    button {
+                        class: "detail-link",
+                        onclick: move |_| onopen.call(url.clone()),
+                        "↗ {url}"
+                    }
+                }
+                if !task.blocking.is_empty() {
+                    div { class: "dialog-section", "finishing this unblocks" }
+                    for name in task.blocking.iter() {
+                        div { class: "focus-context", "{name}" }
+                    }
+                }
+                if let Some((parent, done, total)) = task.siblings.clone() {
+                    div { class: "dialog-section", "part of" }
+                    div { class: "focus-context", "{parent} — {done} of {total} done" }
+                }
+                div { class: "dialog-actions focus-actions",
+                    button { class: "btn", onclick: move |_| onleave.call(()), "Plan Mode  m" }
+                    button { class: "btn primary", onclick: move |_| ondone.call(()), "Done  ⏎" }
+                }
+            }
+        }
+    }
+}
+
+/// Which task to focus on, when the one asked for cannot be started itself.
+#[component]
+fn FocusPicker(
+    /// Title and where it lives, one per startable task.
+    rows: Vec<(String, String)>,
+    chosen: usize,
+    onpick: EventHandler<usize>,
+    oncancel: EventHandler<()>,
+) -> Element {
+    rsx! {
+        div { class: "scrim", onclick: move |_| oncancel.call(()),
+            div {
+                class: "dialog",
+                onclick: move |e: Event<MouseData>| e.stop_propagation(),
+                div { class: "dialog-head", "Which one will you do?" }
+                div { class: "dialog-note",
+                    "Focus Mode takes one task you can start now. These are the ones."
+                }
+                div { class: "dialog-body",
+                    for (n, (title, place)) in rows.iter().enumerate() {
+                        div {
+                            class: if n == chosen { "dupe-row chosen" } else { "dupe-row" },
+                            onclick: move |_| onpick.call(n),
+                            div { "{title}" }
+                            div { class: "dupe-where", "{place}" }
+                        }
+                    }
+                }
+                div { class: "dialog-note", "↑↓ or tab to move · ⏎ takes it · esc stays in Plan Mode" }
+            }
+        }
+    }
+}
+
 #[component]
 fn HelpPane(gesture: EdgeGesture, store_label: String) -> Element {
     // Grouped by what you are trying to do rather than by input device, since
@@ -6603,6 +6942,7 @@ fn HelpPane(gesture: EdgeGesture, store_label: String) -> Element {
                 ("⏎ / x", "complete / reopen selection — moves on to what it unlocked"),
                 ("c", "show / hide completed"),
                 ("a", "show only what is actionable"),
+                ("m", "Focus Mode: one startable task, nothing else — m or esc comes back"),
                 ("click ○", "complete / reopen one task"),
                 ("⏎", "create the task, stay focused"),
                 ("esc", "leave the field, back to canvas"),
@@ -6909,7 +7249,26 @@ textarea {
 
 .capture.grouping { border-color: #7c4dc8; background: #1c1728; }
 
+/* Covers the canvas and the HUD. Dialogs and the toast still sit above it. */
+.focus-view {
+  position: fixed; inset: 0; z-index: 8;
+  display: flex; align-items: center; justify-content: center;
+  background: #0d0e13;
+}
+.focus-card { width: min(640px, calc(100vw - 80px)); max-height: calc(100vh - 80px); overflow-y: auto; color: #e6e8ef; }
+.focus-motto {
+  font-size: 10px; color: #6ee7b7; text-transform: uppercase;
+  letter-spacing: 0.14em; margin-bottom: 26px;
+}
+.focus-path { font-size: 12px; color: #6d7080; margin-bottom: 8px; }
+.focus-title { font-size: 30px; font-weight: 640; line-height: 1.25; margin-bottom: 16px; }
+.focus-notes { font-size: 13px; line-height: 1.6; color: #aeb4c4; white-space: pre-wrap; margin-bottom: 16px; }
+.focus-view .dialog-section { margin-top: 18px; }
+.focus-context { font-size: 12px; color: #aeb4c4; padding: 2px 0; }
+.focus-actions { margin-top: 30px; justify-content: flex-start; }
+
 .toast {
+  z-index: 9;
   position: fixed; left: 16px; bottom: 16px; max-width: 420px;
   padding: 9px 13px; border-radius: 9px; cursor: pointer;
   font-size: 11px; line-height: 1.5;
@@ -10604,5 +10963,63 @@ mod completion_advance_tests {
         let plant = finish(&mut graph, "buy a plant");
 
         assert_eq!(next_unlocked(&graph, &[plant]), None);
+    }
+}
+
+#[cfg(test)]
+mod focus_mode_tests {
+    use super::*;
+    use crate::fixture;
+
+    fn id_of(graph: &TaskGraph, title: &str) -> TaskId {
+        graph.tasks().find(|t| t.title == title).unwrap().id
+    }
+
+    fn titles(graph: &TaskGraph, ids: &[TaskId]) -> Vec<String> {
+        ids.iter().map(|id| title_of(graph, *id)).collect()
+    }
+
+    #[test]
+    fn a_startable_task_is_its_own_way_in() {
+        let graph = fixture::build();
+        let schema = id_of(&graph, "design schema");
+        assert_eq!(ways_in(&graph, schema), vec![schema]);
+    }
+
+    #[test]
+    fn a_parent_offers_the_startable_work_inside_it() {
+        let graph = fixture::build();
+        let ship = id_of(&graph, "ship v1");
+        assert_eq!(
+            titles(&graph, &ways_in(&graph, ship)),
+            ["design schema", "quick capture"],
+            "the blocked tasks inside are left out"
+        );
+    }
+
+    #[test]
+    fn a_blocked_task_offers_what_stands_in_its_way() {
+        // graph canvas waits on build API, which waits on design schema.
+        let graph = fixture::build();
+        let canvas = id_of(&graph, "graph canvas");
+        assert_eq!(titles(&graph, &ways_in(&graph, canvas)), ["design schema"]);
+    }
+
+    #[test]
+    fn a_blocker_on_an_ancestor_counts() {
+        let mut graph = fixture::build();
+        let plant = id_of(&graph, "buy a plant");
+        let frontend = id_of(&graph, "frontend");
+        graph.link(plant, frontend, EdgeKind::Blocks).unwrap();
+
+        let capture = id_of(&graph, "quick capture");
+        assert_eq!(titles(&graph, &ways_in(&graph, capture)), ["buy a plant"]);
+    }
+
+    #[test]
+    fn a_finished_task_has_no_way_in() {
+        let graph = fixture::build();
+        let dagre = id_of(&graph, "research dagre");
+        assert!(ways_in(&graph, dagre).is_empty());
     }
 }

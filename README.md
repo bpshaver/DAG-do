@@ -209,6 +209,7 @@ that matter for getting data in and out:
 | **`!`** | **send feedback — a bug or an idea** (see [the feedback loop](#the-feedback-loop--feedbacklog-and-polling-it)) |
 | `⏎` / `x` | complete / reopen the selection |
 | `c` / `a` | show completed / only actionable |
+| `m` | Focus Mode: one startable task and nothing else (see [Plan Mode and Focus Mode](#plan-mode-and-focus-mode)) |
 | `g` | wrap the selection in a new parent |
 | `dd` | delete the selection (`ddd` if it is unfinished) |
 | `]` | go into the selected task, making it the whole canvas |
@@ -220,6 +221,28 @@ that matter for getting data in and out:
 | `f` / `r` | fit to screen / flip flow → ↓ |
 | `⌃Z` / `⌘Z` | undo |
 | `esc` | close the topmost thing, then clear the selection |
+
+### Plan Mode and Focus Mode
+
+The canvas is **Plan Mode**: look at tasks, add them, move their relationships
+around. **Focus Mode** is for doing one of them. Press `m` with a task selected
+and the window shows that task alone, under the words *Do One Thing at a Time*:
+its title, notes and link, what finishing it unblocks, and how far along its
+parent is.
+
+- **You can only focus on a task you can start.** Ask for one you cannot, such
+  as a parent or a blocked task, and DAG-do asks which startable task on the way
+  to it you will do. With one candidate it goes straight there.
+- **`m` with nothing selected** offers every startable task at this level.
+- **`⏎` finishes the task and moves on**: to what it unblocked, or else to what
+  is left under the same parent. With several candidates it asks. With none it
+  returns to Plan Mode.
+- **`o` opens the link, `!` sends feedback, `m` or `esc` returns to Plan Mode.**
+  No other key does anything, so nothing can be rearranged by accident.
+- **The mode is not saved.** Every launch starts in Plan Mode.
+
+"Focus" here is not the bracket keys below. `]` narrows the canvas to one
+subtree and is still planning.
 
 ### Navigating with the brackets and `⇥`
 
