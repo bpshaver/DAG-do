@@ -7255,7 +7255,7 @@ textarea {
   display: flex; align-items: center; justify-content: center;
   background: #0d0e13;
 }
-.focus-card { width: min(640px, calc(100vw - 80px)); max-height: calc(100vh - 80px); overflow-y: auto; color: #e6e8ef; }
+.focus-card { width: min(1100px, calc(100vw - 80px)); max-height: calc(100vh - 80px); overflow-y: auto; color: #e6e8ef; }
 .focus-motto {
   font-size: 10px; color: #6ee7b7; text-transform: uppercase;
   letter-spacing: 0.14em; margin-bottom: 26px;
