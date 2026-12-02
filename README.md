@@ -209,6 +209,7 @@ that matter for getting data in and out:
 | **`!`** | **send feedback — a bug or an idea** (see [the feedback loop](#the-feedback-loop--feedbacklog-and-polling-it)) |
 | `⏎` / `x` | complete / reopen the selection |
 | `c` / `a` | show completed / only actionable |
+| `m` | Focus Mode: one startable task and nothing else (see [Plan Mode and Focus Mode](#plan-mode-and-focus-mode)) |
 | `g` | wrap the selection in a new parent |
 | `dd` | delete the selection (`ddd` if it is unfinished) |
 | `]` | go into the selected task, making it the whole canvas |
@@ -220,6 +221,35 @@ that matter for getting data in and out:
 | `f` / `r` | fit to screen / flip flow → ↓ |
 | `⌃Z` / `⌘Z` | undo |
 | `esc` | close the topmost thing, then clear the selection |
+
+### Plan Mode and Focus Mode
+
+The canvas is **Plan Mode**: look at tasks, add them, move their relationships
+around. **Focus Mode** is for doing one of them. Press `m` with a task selected
+and the window shows that task alone, under the words *Do One Thing at a Time*:
+its title, notes and link, what finishing it unblocks, and how far along its
+parent is.
+
+- **You can only focus on a task you can start.** Ask for one you cannot, such
+  as a parent or a blocked task, and DAG-do asks which startable task on the way
+  to it you will do. With one candidate it goes straight there.
+- **`m` with nothing selected** offers every startable task at this level.
+- **`⏎` finishes the task and moves on**: to what it unblocked, or else to what
+  is left under the same parent. With several candidates it asks. With none it
+  returns to Plan Mode.
+- **`[` and `]` move to the previous or next startable task under the same
+  parent**, however deep it sits. A task with no parent cycles through
+  everything startable. The cycle wraps.
+- **`b` adds a task that blocks this one, `s` adds a subtask.** Type the name
+  and press `⏎`. Focus moves to the new task, since it is now the one to do
+  first. A blocker is filed beside the task it blocks, under the same parent.
+  Unlike the add field in Plan Mode, a name you already have is not questioned.
+- **`o` opens the link, `!` sends feedback, `m` or `esc` returns to Plan Mode.**
+  No other key does anything, so nothing can be rearranged by accident.
+- **The mode is not saved.** Every launch starts in Plan Mode.
+
+The bracket keys below are part of Plan Mode. `]` narrows the canvas to one
+subtree; it does not start Focus Mode.
 
 ### Navigating with the brackets and `⇥`
 
@@ -234,15 +264,15 @@ u        same as [ (it came first, and it stays)
 ```
 
 So `⇥ ] ⇥ ]` walks down a branch, and `[ [ [` walks back out without losing your
-place. Every filter, and the add field, applies to the focused subtree alone.
+place. Every filter, and the add field, applies to the subtree you are in alone.
 
 - **`⇥` cycles what you can see**, every visible box at this level, not only the
   actionable ones. Narrowing the cycle is what `a` and `c` are for — filtering
   again here would mean `⇥` skipping a box that is plainly on screen. Membership
-  is read straight off the layout, so "visible" means whatever the focus,
+  is read straight off the layout, so "visible" means whatever the frame,
   completed, actionable and search filters actually left drawn.
-- **`⇥` stays at one level.** It cycles the focused task's own children (or the
-  parentless tasks when nothing is focused), never wandering into nested boxes —
+- **`⇥` stays at one level.** It cycles the children of the task you are in (or the
+  parentless tasks at the top level), never wandering into nested boxes —
   that is what keeps it orthogonal to the brackets. To reach a nested box, `]`
   into its container first.
 - **`⇥` from nothing selected starts at the first**, which makes it a way in as
@@ -254,7 +284,7 @@ place. Every filter, and the add field, applies to the focused subtree alone.
   actionable, or that contains something actionable — so `]` can be pressed
   straight away again with intent. Where nothing can be started it falls back to
   the first visible box, because a branch full of blocked work is still worth
-  walking. An empty task lands on nothing, which is the point of focusing one.
+  walking. An empty task lands on nothing, which is the point of going into one.
 - **Coming back up lands where you were.** `[` selects the task it just came out
   of, so `[` then `]` is a round trip. Without that, walking back up loses your
   place and you have to find the branch again.
@@ -267,7 +297,7 @@ place. Every filter, and the add field, applies to the focused subtree alone.
   where you started — the same call completion makes. Boxes with nothing inside
   are skipped: marking a leaf collapsed draws no differently, then needs a press
   to undo something that never looked like it happened.
-- **`⇧space` stays inside the focused frame**, since focusing already means this
+- **`⇧space` stays inside the current frame**, since going in already means this
   subtree is the whole canvas. It reads the graph rather than what is drawn,
   because once the top level is shut nothing below it is on screen — and a set
   built from the screen would have nothing left to open back up.
@@ -275,10 +305,10 @@ place. Every filter, and the add field, applies to the focused subtree alone.
   canvas, and several selected is that question with no answer — the same reason
   nesting refuses to pick one of several parents. It says so rather than doing
   nothing.
-- **A task with nothing inside focuses to an empty canvas on purpose.** That is
+- **A task with nothing inside opens to an empty canvas on purpose.** That is
   how you get a clean surface to break it down on.
 - **These are keys, not a click.** A second click on an already-selected box used
-  to focus, after a 250 ms wait to see whether it was actually the first half of
+  to go in, after a 250 ms wait to see whether it was actually the first half of
   a double-click. That made a plain click feel unresponsive and left one gesture
   doing two jobs, so it is gone: a click selects, a double-click collapses, `]`
   goes in. Nothing waits for anything.
