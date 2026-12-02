@@ -237,6 +237,9 @@ parent is.
 - **`⏎` finishes the task and moves on**: to what it unblocked, or else to what
   is left under the same parent. With several candidates it asks. With none it
   returns to Plan Mode.
+- **`[` and `]` move to the previous or next startable task under the same
+  parent**, however deep it sits. A task with no parent cycles through
+  everything startable. The cycle wraps.
 - **`o` opens the link, `!` sends feedback, `m` or `esc` returns to Plan Mode.**
   No other key does anything, so nothing can be rearranged by accident.
 - **The mode is not saved.** Every launch starts in Plan Mode.

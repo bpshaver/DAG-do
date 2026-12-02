@@ -1773,6 +1773,22 @@ fn ways_in(graph: &TaskGraph, id: TaskId) -> Vec<TaskId> {
     startable
 }
 
+/// The startable task before or after `id` among everything startable under its
+/// parent, however deep. A task with no parent cycles through everything
+/// startable. Wraps at both ends. `None` when `id` is the only one.
+fn focus_neighbour(graph: &TaskGraph, id: TaskId, back: bool) -> Option<TaskId> {
+    let mut ring = graph.actionable();
+    if let Some(parent) = graph.parent(id) {
+        let inside = descendants_of(graph, parent);
+        ring.retain(|id| inside.contains(id));
+    }
+    ring.sort_by_key(|id| graph.task(*id).map(|t| (t.created_at, t.id)));
+    let at = ring.iter().position(|other| *other == id)?;
+    let step = if back { ring.len() - 1 } else { 1 };
+    let next = ring[(at + step) % ring.len()];
+    (next != id).then_some(next)
+}
+
 /// The picker Focus Mode shows when there is more than one task to choose from.
 #[derive(Clone, PartialEq)]
 struct FocusChoice {
@@ -2848,7 +2864,7 @@ pub fn Canvas() -> Element {
                     undo(history, graph, offsets, selected);
                     return;
                 }
-                // Focus Mode has four keys of its own. `o` and `!` carry on to
+                // Focus Mode has a few keys of its own. `o` and `!` carry on to
                 // the arms below, where they mean what they always mean; every
                 // other key stops here, because planning is what the mode is
                 // for getting away from. Stood down while the feedback sheet is
@@ -2866,6 +2882,18 @@ pub fn Canvas() -> Element {
                         }
                         Key::Character(c) if c == "m" => {
                             doing.set(None);
+                            return;
+                        }
+                        Key::Character(c) if c == "[" || c == "]" => {
+                            e.prevent_default();
+                            let next = doing()
+                                .and_then(|id| focus_neighbour(&graph.read(), id, c == "["));
+                            match next {
+                                Some(id) => focus_mode.enter(id),
+                                None => import_note.set(Note::ok(
+                                    "this is the only task you can start here",
+                                )),
+                            }
                             return;
                         }
                         Key::Character(c) if c == "o" || c == "!" => {}
@@ -6878,6 +6906,7 @@ fn FocusView(
                 div { class: "dialog-actions focus-actions",
                     button { class: "btn", onclick: move |_| onleave.call(()), "Plan Mode  m" }
                     button { class: "btn primary", onclick: move |_| ondone.call(()), "Done  ⏎" }
+                    span { class: "focus-hint", "[ ] other tasks you can start here" }
                 }
             }
         }
@@ -6943,6 +6972,7 @@ fn HelpPane(gesture: EdgeGesture, store_label: String) -> Element {
                 ("c", "show / hide completed"),
                 ("a", "show only what is actionable"),
                 ("m", "Focus Mode: one startable task, nothing else — m or esc comes back"),
+                ("[ ] in Focus Mode", "previous / next startable task under the same parent"),
                 ("click ○", "complete / reopen one task"),
                 ("⏎", "create the task, stay focused"),
                 ("esc", "leave the field, back to canvas"),
@@ -7265,7 +7295,8 @@ textarea {
 .focus-notes { font-size: 13px; line-height: 1.6; color: #aeb4c4; white-space: pre-wrap; margin-bottom: 16px; }
 .focus-view .dialog-section { margin-top: 18px; }
 .focus-context { font-size: 12px; color: #aeb4c4; padding: 2px 0; }
-.focus-actions { margin-top: 30px; justify-content: flex-start; }
+.focus-actions { margin-top: 30px; justify-content: flex-start; align-items: center; }
+.focus-hint { font-size: 11px; color: #6d7080; margin-left: 8px; }
 
 .toast {
   z-index: 9;
@@ -11018,6 +11049,39 @@ mod focus_mode_tests {
 
         let capture = id_of(&graph, "quick capture");
         assert_eq!(titles(&graph, &ways_in(&graph, capture)), ["buy a plant"]);
+    }
+
+    #[test]
+    fn the_brackets_cycle_what_can_be_started_under_the_parent() {
+        // Under "ship v1" that is design schema and quick capture. buy a plant
+        // is startable too, but it sits outside.
+        let mut graph = fixture::build();
+        let backend = id_of(&graph, "backend");
+        let frontend = id_of(&graph, "frontend");
+        let schema = id_of(&graph, "design schema");
+        let capture = id_of(&graph, "quick capture");
+        assert_eq!(focus_neighbour(&graph, schema, false), None, "alone under backend");
+
+        // Lift both to be direct subtasks of ship v1.
+        let ship = id_of(&graph, "ship v1");
+        graph.unlink(schema, backend, EdgeKind::SubtaskOf).unwrap();
+        graph.link(schema, ship, EdgeKind::SubtaskOf).unwrap();
+        graph.unlink(capture, frontend, EdgeKind::SubtaskOf).unwrap();
+        graph.link(capture, ship, EdgeKind::SubtaskOf).unwrap();
+
+        assert_eq!(focus_neighbour(&graph, schema, false), Some(capture));
+        assert_eq!(focus_neighbour(&graph, capture, false), Some(schema), "wraps");
+        assert_eq!(focus_neighbour(&graph, schema, true), Some(capture), "and backwards");
+    }
+
+    #[test]
+    fn a_task_with_no_parent_cycles_everything_startable() {
+        let graph = fixture::build();
+        let plant = id_of(&graph, "buy a plant");
+        assert_eq!(
+            focus_neighbour(&graph, plant, false),
+            Some(id_of(&graph, "design schema"))
+        );
     }
 
     #[test]
