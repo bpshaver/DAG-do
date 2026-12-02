@@ -1803,6 +1803,9 @@ struct FocusMode {
     /// The one task being worked on. `None` is Plan Mode.
     doing: Signal<Option<TaskId>>,
     choosing: Signal<Option<FocusChoice>>,
+    /// `Some` while a new task is being named from Focus Mode: how it will
+    /// attach to the focused task, and the text so far.
+    adding: Signal<Option<(NewTaskRole, String)>>,
     selected: Signal<HashSet<TaskId>>,
     note: Signal<Note>,
 }
@@ -1812,6 +1815,7 @@ impl FocusMode {
     /// selection act on it, and leaving the mode lands on it.
     fn enter(mut self, id: TaskId) {
         self.choosing.set(None);
+        self.adding.set(None);
         self.selected.set(HashSet::from([id]));
         self.doing.set(Some(id));
     }
@@ -1850,6 +1854,36 @@ impl FocusMode {
         };
         if !self.offer(options) {
             self.note.set(Note::problem(nothing));
+        }
+    }
+
+    /// Create the task being named, attached to the focused one, and focus on
+    /// it. A new blocker or subtask can always be started: the focused task
+    /// could be, and the new one sits beside or inside it with nothing in its
+    /// way. A blocker goes beside the task it blocks, under the same parent.
+    fn add(
+        mut self,
+        mut graph: Signal<TaskGraph>,
+        offsets: Signal<Offsets>,
+        history: Signal<Vec<Snapshot>>,
+    ) {
+        let Some(id) = *self.doing.read() else { return };
+        let Some((role, text)) = self.adding.read().clone() else { return };
+        let title = text.trim().to_string();
+        // The field stays open, so it is clear nothing was created.
+        if title.is_empty() {
+            self.note.set(Note::problem("a task needs a title"));
+            return;
+        }
+        let before = capture(graph, offsets);
+        let parent = graph.read().parent(id);
+        let created = create_attached(&mut graph.write(), title, role, &[id], parent);
+        match created {
+            Ok(new) => {
+                remember(history, before);
+                self.enter(new);
+            }
+            Err(why) => self.note.set(Note::problem(why)),
         }
     }
 
@@ -2281,7 +2315,8 @@ pub fn Canvas() -> Element {
     // Not saved. A new session starts in Plan Mode.
     let mut doing = use_signal(|| Option::<TaskId>::None);
     let mut choosing = use_signal(|| Option::<FocusChoice>::None);
-    let focus_mode = FocusMode { doing, choosing, selected, note: import_note };
+    let mut adding = use_signal(|| Option::<(NewTaskRole, String)>::None);
+    let focus_mode = FocusMode { doing, choosing, adding, selected, note: import_note };
     // You cannot focus on a task you cannot start. An undo, a sync or a `dagdo`
     // command can take that away from under the mode, so check on every change.
     use_effect(move || {
@@ -2876,12 +2911,29 @@ pub fn Canvas() -> Element {
                             focus_mode.complete(graph, offsets, history);
                             return;
                         }
+                        // The naming field first, if it is open: esc closes
+                        // the topmost thing.
                         Key::Escape => {
-                            doing.set(None);
+                            if adding().is_some() {
+                                adding.set(None);
+                            } else {
+                                doing.set(None);
+                            }
                             return;
                         }
                         Key::Character(c) if c == "m" => {
+                            adding.set(None);
                             doing.set(None);
+                            return;
+                        }
+                        Key::Character(c) if c == "b" || c == "s" => {
+                            e.prevent_default();
+                            let role = if c == "b" {
+                                NewTaskRole::Blocker
+                            } else {
+                                NewTaskRole::Subtask
+                            };
+                            adding.set(Some((role, String::new())));
                             return;
                         }
                         Key::Character(c) if c == "[" || c == "]" => {
@@ -4335,8 +4387,30 @@ pub fn Canvas() -> Element {
                         Err(why) => Note::problem(why),
                     });
                 },
-                onleave: move |_| doing.set(None),
+                onleave: move |_| {
+                    adding.set(None);
+                    doing.set(None);
+                },
                 onhandback: move |_| focus_element(root_el),
+                adding: adding(),
+                onadd: move |role: NewTaskRole| adding.set(Some((role, String::new()))),
+                onaddedit: move |text: String| {
+                    if let Some((role, _)) = adding() {
+                        adding.set(Some((role, text)));
+                    }
+                },
+                onaddsave: move |_| {
+                    focus_mode.add(graph, offsets, history);
+                    // The field is gone once the task exists, and the keyboard
+                    // would go with it.
+                    if adding().is_none() {
+                        focus_element(root_el);
+                    }
+                },
+                onaddcancel: move |_| {
+                    adding.set(None);
+                    focus_element(root_el);
+                },
             }
         }
 
@@ -6870,6 +6944,12 @@ fn FocusView(
     onopen: EventHandler<String>,
     onleave: EventHandler<()>,
     onhandback: EventHandler<()>,
+    /// The new task being named, if one is.
+    adding: Option<(NewTaskRole, String)>,
+    onadd: EventHandler<NewTaskRole>,
+    onaddedit: EventHandler<String>,
+    onaddsave: EventHandler<()>,
+    onaddcancel: EventHandler<()>,
 ) -> Element {
     let link = task.open_link.clone();
     let path = task.path.join(" › ");
@@ -6903,8 +6983,62 @@ fn FocusView(
                     div { class: "dialog-section", "part of" }
                     div { class: "focus-context", "{parent} — {done} of {total} done" }
                 }
+                if let Some((role, draft)) = adding {
+                    input {
+                        class: "detail-edit focus-add",
+                        r#type: "text",
+                        placeholder: match role {
+                            NewTaskRole::Blocker => "a task that blocks this one — ⏎ adds it and focuses on it",
+                            NewTaskRole::Subtask => "a subtask of this one — ⏎ adds it and focuses on it",
+                        },
+                        value: "{draft}",
+                        // Focus is asked for here, not through the root's
+                        // handle: the field only exists once this has rendered.
+                        onmounted: move |e| {
+                            let field = e.data();
+                            spawn(async move {
+                                let _ = field.set_focus(true).await;
+                            });
+                        },
+                        // The view hands every click back to the canvas, which
+                        // would take the keyboard out of the field.
+                        onclick: move |e: Event<MouseData>| e.stop_propagation(),
+                        oninput: move |e| onaddedit.call(e.value()),
+                        onkeydown: move |e: Event<KeyboardData>| {
+                            // Typing must not reach the Focus Mode keys.
+                            e.stop_propagation();
+                            match e.key() {
+                                Key::Enter => {
+                                    e.prevent_default();
+                                    onaddsave.call(());
+                                }
+                                Key::Escape => {
+                                    e.prevent_default();
+                                    onaddcancel.call(());
+                                }
+                                _ => {}
+                            }
+                        },
+                    }
+                }
                 div { class: "dialog-actions focus-actions",
                     button { class: "btn", onclick: move |_| onleave.call(()), "Plan Mode  m" }
+                    button {
+                        class: "btn",
+                        onclick: move |e: Event<MouseData>| {
+                            e.stop_propagation();
+                            onadd.call(NewTaskRole::Blocker);
+                        },
+                        "＋ Blocker  b"
+                    }
+                    button {
+                        class: "btn",
+                        onclick: move |e: Event<MouseData>| {
+                            e.stop_propagation();
+                            onadd.call(NewTaskRole::Subtask);
+                        },
+                        "＋ Subtask  s"
+                    }
                     button { class: "btn primary", onclick: move |_| ondone.call(()), "Done  ⏎" }
                     span { class: "focus-hint", "[ ] other tasks you can start here" }
                 }
@@ -6973,6 +7107,7 @@ fn HelpPane(gesture: EdgeGesture, store_label: String) -> Element {
                 ("a", "show only what is actionable"),
                 ("m", "Focus Mode: one startable task, nothing else — m or esc comes back"),
                 ("[ ] in Focus Mode", "previous / next startable task under the same parent"),
+                ("b / s in Focus Mode", "new blocker / new subtask of this task, then focus on it"),
                 ("click ○", "complete / reopen one task"),
                 ("⏎", "create the task, stay focused"),
                 ("esc", "leave the field, back to canvas"),
@@ -7296,6 +7431,7 @@ textarea {
 .focus-view .dialog-section { margin-top: 18px; }
 .focus-context { font-size: 12px; color: #aeb4c4; padding: 2px 0; }
 .focus-actions { margin-top: 30px; justify-content: flex-start; align-items: center; }
+.detail-edit.focus-add { width: 100%; box-sizing: border-box; margin-top: 22px; font-size: 14px; padding: 8px 10px; }
 .focus-hint { font-size: 11px; color: #6d7080; margin-left: 8px; }
 
 .toast {
@@ -11082,6 +11218,20 @@ mod focus_mode_tests {
             focus_neighbour(&graph, plant, false),
             Some(id_of(&graph, "design schema"))
         );
+    }
+
+    #[test]
+    fn a_task_added_from_focus_mode_can_be_started_and_the_old_one_cannot() {
+        for role in [NewTaskRole::Blocker, NewTaskRole::Subtask] {
+            let mut graph = fixture::build();
+            let schema = id_of(&graph, "design schema");
+            let parent = graph.parent(schema);
+            let new = create_attached(&mut graph, "new".into(), role, &[schema], parent).unwrap();
+
+            let startable = graph.actionable();
+            assert!(startable.contains(&new));
+            assert!(!startable.contains(&schema));
+        }
     }
 
     #[test]

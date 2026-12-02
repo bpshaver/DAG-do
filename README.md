@@ -240,6 +240,10 @@ parent is.
 - **`[` and `]` move to the previous or next startable task under the same
   parent**, however deep it sits. A task with no parent cycles through
   everything startable. The cycle wraps.
+- **`b` adds a task that blocks this one, `s` adds a subtask.** Type the name
+  and press `⏎`. Focus moves to the new task, since it is now the one to do
+  first. A blocker is filed beside the task it blocks, under the same parent.
+  Unlike the add field in Plan Mode, a name you already have is not questioned.
 - **`o` opens the link, `!` sends feedback, `m` or `esc` returns to Plan Mode.**
   No other key does anything, so nothing can be rearranged by accident.
 - **The mode is not saved.** Every launch starts in Plan Mode.
