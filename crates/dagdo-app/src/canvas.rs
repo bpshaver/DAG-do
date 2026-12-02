@@ -6896,7 +6896,7 @@ fn FocusPicker(
     rsx! {
         div { class: "scrim", onclick: move |_| oncancel.call(()),
             div {
-                class: "dialog",
+                class: "dialog focus-pick",
                 onclick: move |e: Event<MouseData>| e.stop_propagation(),
                 div { class: "dialog-head", "Which one will you do?" }
                 div { class: "dialog-note",
@@ -7511,6 +7511,10 @@ textarea {
 .btn.primary:hover { background: #276f53; }
 
 .dialog.wide { width: 560px; }
+/* Task titles are long, and so are the paths beside them. */
+.dialog.focus-pick { width: min(900px, calc(100vw - 80px)); }
+.dialog.focus-pick .dialog-body { max-height: calc(100vh - 240px); }
+.dialog.focus-pick .dupe-where { color: #8b91a3; text-align: right; }
 .paste {
   width: 100%; height: 230px; margin-top: 10px;
   padding: 10px 12px; box-sizing: border-box; resize: vertical;
